@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+  id="Definitions_payment_process"
+  targetNamespace="http://orchestrpay.example/bpmn">
+
+  <bpmn:process id="payment-process" name="payment-process" isExecutable="true">
+
+    <bpmn:startEvent id="StartEvent" name="Payment initiated">
+      <bpmn:outgoing>Flow_start_validate</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask id="ValidatePayment" name="Validate Payment">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="validate-payment" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_start_validate</bpmn:incoming>
+      <bpmn:outgoing>Flow_validate_to_gw</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GwValidation" name="Validation OK?">
+      <bpmn:incoming>Flow_validate_to_gw</bpmn:incoming>
+      <bpmn:outgoing>Flow_validation_ok</bpmn:outgoing>
+      <bpmn:outgoing>Flow_validation_fail</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="ReserveFunds" name="Reserve Funds (Debit)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="reserve-funds" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_validation_ok</bpmn:incoming>
+      <bpmn:outgoing>Flow_reserve_to_gw</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GwReserve" name="Funds reserved?">
+      <bpmn:incoming>Flow_reserve_to_gw</bpmn:incoming>
+      <bpmn:outgoing>Flow_reserve_ok</bpmn:outgoing>
+      <bpmn:outgoing>Flow_reserve_fail</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="MarkDebited" name="Mark Status: DEBITED">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="mark-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="DEBITED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_reserve_ok</bpmn:incoming>
+      <bpmn:outgoing>Flow_debited_to_fraud</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="FraudCheck" name="Fraud Check">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="fraud-check" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_debited_to_fraud</bpmn:incoming>
+      <bpmn:outgoing>Flow_fraud_to_gw</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GwFraudDecision" name="Fraud decision">
+      <bpmn:incoming>Flow_fraud_to_gw</bpmn:incoming>
+      <bpmn:outgoing>Flow_fraud_allow</bpmn:outgoing>
+      <bpmn:outgoing>Flow_fraud_deny</bpmn:outgoing>
+      <bpmn:outgoing>Flow_fraud_manual</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- MANUAL REVIEW -->
+    <bpmn:userTask id="ManualReview" name="Manual Fraud Review (max 20 min)">
+      <bpmn:extensionElements>
+        <zeebe:formDefinition formId="manual-review-form" />
+        <zeebe:assignmentDefinition assignee="demo" />
+        <zeebe:userTask />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_fraud_manual</bpmn:incoming>
+      <bpmn:outgoing>Flow_manual_to_gw</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <bpmn:boundaryEvent id="CutoffTimer" name="cut-off (default ALLOW)" attachedToRef="ManualReview">
+      <bpmn:outgoing>Flow_cutoff_to_apply</bpmn:outgoing>
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">= if cutoffDuration != null then cutoffDuration else "PT20M"</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+
+    <bpmn:serviceTask id="ApplyCutoffAllow" name="Apply cut-off: ALLOW">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="apply-cutoff-allow" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_cutoff_to_apply</bpmn:incoming>
+      <bpmn:outgoing>Flow_apply_to_gw_manual</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GwManualDecision" name="Manual decision">
+      <bpmn:incoming>Flow_manual_to_gw</bpmn:incoming>
+      <bpmn:incoming>Flow_apply_to_gw_manual</bpmn:incoming>
+      <bpmn:outgoing>Flow_manual_allow</bpmn:outgoing>
+      <bpmn:outgoing>Flow_manual_deny</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ALLOW PATH -->
+    <bpmn:serviceTask id="ComplianceCheck" name="Compliance checks (stub)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="compliance-check" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_fraud_allow</bpmn:incoming>
+      <bpmn:incoming>Flow_manual_allow</bpmn:incoming>
+      <bpmn:outgoing>Flow_compliance_to_transfer</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="TransferFunds" name="Transfer to Merchant (Credit)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="transfer-funds" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_compliance_to_transfer</bpmn:incoming>
+      <bpmn:outgoing>Flow_transfer_to_gw</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="GwTransfer" name="Transfer succeeded?">
+      <bpmn:incoming>Flow_transfer_to_gw</bpmn:incoming>
+      <bpmn:outgoing>Flow_transfer_ok</bpmn:outgoing>
+      <bpmn:outgoing>Flow_transfer_fail</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="MarkCompleted" name="Mark Status: COMPLETED">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="mark-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="COMPLETED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_transfer_ok</bpmn:incoming>
+      <bpmn:outgoing>Flow_completed_split</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="SplitCompleted" name="Notify (COMPLETED) split">
+      <bpmn:incoming>Flow_completed_split</bpmn:incoming>
+      <bpmn:outgoing>Flow_completed_to_notify</bpmn:outgoing>
+      <bpmn:outgoing>Flow_completed_to_publish</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:serviceTask id="NotifyCustomerCompleted" name="Notify Customer (COMPLETED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="notify-customer" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="COMPLETED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_completed_to_notify</bpmn:incoming>
+      <bpmn:outgoing>Flow_completed_join_from_notify</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="PublishStatusCompleted" name="Publish Status (COMPLETED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="publish-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="COMPLETED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_completed_to_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_completed_join_from_publish</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="JoinCompleted" name="Notify (COMPLETED) join">
+      <bpmn:incoming>Flow_completed_join_from_notify</bpmn:incoming>
+      <bpmn:incoming>Flow_completed_join_from_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_completed_to_end</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:endEvent id="EndCompleted" name="Payment completed">
+      <bpmn:incoming>Flow_completed_to_end</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- DENY PATH -->
+    <bpmn:serviceTask id="NotifySecurity" name="Notify Security (fraud)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="notify-security" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_fraud_deny</bpmn:incoming>
+      <bpmn:incoming>Flow_manual_deny</bpmn:incoming>
+      <bpmn:outgoing>Flow_security_to_refund</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="RefundCustomer" name="Refund Customer (compensation)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="refund-customer" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_security_to_refund</bpmn:incoming>
+      <bpmn:incoming>Flow_transfer_fail</bpmn:incoming>
+      <bpmn:outgoing>Flow_refund_to_mark_refunded</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="MarkRefunded" name="Mark Status: REFUNDED">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="mark-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="REFUNDED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_refund_to_mark_refunded</bpmn:incoming>
+      <bpmn:outgoing>Flow_refunded_split</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="SplitRefunded" name="Notify (REFUNDED) split">
+      <bpmn:incoming>Flow_refunded_split</bpmn:incoming>
+      <bpmn:outgoing>Flow_refunded_to_notify</bpmn:outgoing>
+      <bpmn:outgoing>Flow_refunded_to_publish</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:serviceTask id="NotifyCustomerRefunded" name="Notify Customer (REFUNDED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="notify-customer" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="REFUNDED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_refunded_to_notify</bpmn:incoming>
+      <bpmn:outgoing>Flow_refunded_join_from_notify</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="PublishStatusRefunded" name="Publish Status (REFUNDED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="publish-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="REFUNDED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_refunded_to_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_refunded_join_from_publish</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="JoinRefunded" name="Notify (REFUNDED) join">
+      <bpmn:incoming>Flow_refunded_join_from_notify</bpmn:incoming>
+      <bpmn:incoming>Flow_refunded_join_from_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_refunded_to_end</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:endEvent id="EndRefunded" name="Payment refunded">
+      <bpmn:incoming>Flow_refunded_to_end</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- FAIL BEFORE DEBIT -->
+    <bpmn:serviceTask id="MarkFailed" name="Mark Status: FAILED">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="mark-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="FAILED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_validation_fail</bpmn:incoming>
+      <bpmn:incoming>Flow_reserve_fail</bpmn:incoming>
+      <bpmn:outgoing>Flow_failed_split</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="SplitFailed" name="Notify (FAILED) split">
+      <bpmn:incoming>Flow_failed_split</bpmn:incoming>
+      <bpmn:outgoing>Flow_failed_to_notify</bpmn:outgoing>
+      <bpmn:outgoing>Flow_failed_to_publish</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:serviceTask id="NotifyCustomerFailed" name="Notify Customer (FAILED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="notify-customer" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="FAILED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_failed_to_notify</bpmn:incoming>
+      <bpmn:outgoing>Flow_failed_join_from_notify</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="PublishStatusFailed" name="Publish Status (FAILED)">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="publish-status" />
+        <zeebe:taskHeaders>
+          <zeebe:header key="status" value="FAILED" />
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_failed_to_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_failed_join_from_publish</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:parallelGateway id="JoinFailed" name="Notify (FAILED) join">
+      <bpmn:incoming>Flow_failed_join_from_notify</bpmn:incoming>
+      <bpmn:incoming>Flow_failed_join_from_publish</bpmn:incoming>
+      <bpmn:outgoing>Flow_failed_to_end</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <bpmn:endEvent id="EndFailed" name="Payment failed (no debit)">
+      <bpmn:incoming>Flow_failed_to_end</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- FLOWS + CONDITIONS -->
+    <bpmn:sequenceFlow id="Flow_start_validate" sourceRef="StartEvent" targetRef="ValidatePayment" />
+    <bpmn:sequenceFlow id="Flow_validate_to_gw" sourceRef="ValidatePayment" targetRef="GwValidation" />
+
+    <bpmn:sequenceFlow id="Flow_validation_ok" sourceRef="GwValidation" targetRef="ReserveFunds">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= validationStatus = "OK"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_validation_fail" sourceRef="GwValidation" targetRef="MarkFailed">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= validationStatus != "OK"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_reserve_to_gw" sourceRef="ReserveFunds" targetRef="GwReserve" />
+
+    <bpmn:sequenceFlow id="Flow_reserve_ok" sourceRef="GwReserve" targetRef="MarkDebited">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= reserveStatus = "SUCCEEDED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_reserve_fail" sourceRef="GwReserve" targetRef="MarkFailed">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= reserveStatus != "SUCCEEDED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_debited_to_fraud" sourceRef="MarkDebited" targetRef="FraudCheck" />
+    <bpmn:sequenceFlow id="Flow_fraud_to_gw" sourceRef="FraudCheck" targetRef="GwFraudDecision" />
+
+    <bpmn:sequenceFlow id="Flow_fraud_allow" sourceRef="GwFraudDecision" targetRef="ComplianceCheck">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= fraudDecision = "ALLOW"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_fraud_deny" sourceRef="GwFraudDecision" targetRef="NotifySecurity">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= fraudDecision = "DENY"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_fraud_manual" sourceRef="GwFraudDecision" targetRef="ManualReview">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= fraudDecision = "MANUAL_REVIEW"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_cutoff_to_apply" sourceRef="CutoffTimer" targetRef="ApplyCutoffAllow" />
+    <bpmn:sequenceFlow id="Flow_apply_to_gw_manual" sourceRef="ApplyCutoffAllow" targetRef="GwManualDecision" />
+    <bpmn:sequenceFlow id="Flow_manual_to_gw" sourceRef="ManualReview" targetRef="GwManualDecision" />
+
+    <bpmn:sequenceFlow id="Flow_manual_allow" sourceRef="GwManualDecision" targetRef="ComplianceCheck">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= manualDecision = "ALLOW"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_manual_deny" sourceRef="GwManualDecision" targetRef="NotifySecurity">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= manualDecision = "DENY"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_compliance_to_transfer" sourceRef="ComplianceCheck" targetRef="TransferFunds" />
+    <bpmn:sequenceFlow id="Flow_transfer_to_gw" sourceRef="TransferFunds" targetRef="GwTransfer" />
+
+    <bpmn:sequenceFlow id="Flow_transfer_ok" sourceRef="GwTransfer" targetRef="MarkCompleted">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= transferStatus = "SUCCEEDED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_transfer_fail" sourceRef="GwTransfer" targetRef="RefundCustomer">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= transferStatus != "SUCCEEDED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_security_to_refund" sourceRef="NotifySecurity" targetRef="RefundCustomer" />
+    <bpmn:sequenceFlow id="Flow_refund_to_mark_refunded" sourceRef="RefundCustomer" targetRef="MarkRefunded" />
+
+    <bpmn:sequenceFlow id="Flow_completed_split" sourceRef="MarkCompleted" targetRef="SplitCompleted" />
+    <bpmn:sequenceFlow id="Flow_completed_to_notify" sourceRef="SplitCompleted" targetRef="NotifyCustomerCompleted" />
+    <bpmn:sequenceFlow id="Flow_completed_to_publish" sourceRef="SplitCompleted" targetRef="PublishStatusCompleted" />
+    <bpmn:sequenceFlow id="Flow_completed_join_from_notify" sourceRef="NotifyCustomerCompleted" targetRef="JoinCompleted" />
+    <bpmn:sequenceFlow id="Flow_completed_join_from_publish" sourceRef="PublishStatusCompleted" targetRef="JoinCompleted" />
+    <bpmn:sequenceFlow id="Flow_completed_to_end" sourceRef="JoinCompleted" targetRef="EndCompleted" />
+
+    <bpmn:sequenceFlow id="Flow_refunded_split" sourceRef="MarkRefunded" targetRef="SplitRefunded" />
+    <bpmn:sequenceFlow id="Flow_refunded_to_notify" sourceRef="SplitRefunded" targetRef="NotifyCustomerRefunded" />
+    <bpmn:sequenceFlow id="Flow_refunded_to_publish" sourceRef="SplitRefunded" targetRef="PublishStatusRefunded" />
+    <bpmn:sequenceFlow id="Flow_refunded_join_from_notify" sourceRef="NotifyCustomerRefunded" targetRef="JoinRefunded" />
+    <bpmn:sequenceFlow id="Flow_refunded_join_from_publish" sourceRef="PublishStatusRefunded" targetRef="JoinRefunded" />
+    <bpmn:sequenceFlow id="Flow_refunded_to_end" sourceRef="JoinRefunded" targetRef="EndRefunded" />
+
+    <bpmn:sequenceFlow id="Flow_failed_split" sourceRef="MarkFailed" targetRef="SplitFailed" />
+    <bpmn:sequenceFlow id="Flow_failed_to_notify" sourceRef="SplitFailed" targetRef="NotifyCustomerFailed" />
+    <bpmn:sequenceFlow id="Flow_failed_to_publish" sourceRef="SplitFailed" targetRef="PublishStatusFailed" />
+    <bpmn:sequenceFlow id="Flow_failed_join_from_notify" sourceRef="NotifyCustomerFailed" targetRef="JoinFailed" />
+    <bpmn:sequenceFlow id="Flow_failed_join_from_publish" sourceRef="PublishStatusFailed" targetRef="JoinFailed" />
+    <bpmn:sequenceFlow id="Flow_failed_to_end" sourceRef="JoinFailed" targetRef="EndFailed" />
+
+  </bpmn:process>
+</bpmn:definitions>
