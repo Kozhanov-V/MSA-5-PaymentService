@@ -1,0 +1,17 @@
+{
+  "name": "orchestrpay-payment-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "pino": "^9.3.2",
+    "pino-pretty": "^11.2.2",
+    "uuid": "^9.0.1",
+    "zeebe-node": "8.3.2"
+  }
+}
+
